@@ -50,11 +50,11 @@ const StatusBadge = ({ status }) => {
   );
 };
 
-async function callClaude({ model, messages, tools, max_tokens }) {
+async function callClaude({ model, messages, tools, max_tokens, token }) {
   const res = await fetch("/api/news", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, messages, tools, max_tokens }),
+    body: JSON.stringify({ model, messages, tools, max_tokens, token }),
   });
   const data = await res.json();
   if (data.error) throw new Error(data.error.message);
@@ -62,6 +62,42 @@ async function callClaude({ model, messages, tools, max_tokens }) {
 }
 
 export default function NewsAgentDashboard() {
+  const [authed, setAuthed] = useState(() => !!sessionStorage.getItem("news_agent_token"));
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
+
+  const getToken = () => sessionStorage.getItem("news_agent_token") || "";
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setLoginLoading(true);
+    setLoginError("");
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: loginPassword }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        sessionStorage.setItem("news_agent_token", loginPassword);
+        setAuthed(true);
+      } else {
+        setLoginError(data.error || "Senha incorreta");
+      }
+    } catch {
+      setLoginError("Erro de conexão");
+    }
+    setLoginLoading(false);
+  };
+
+  const handleLogout = () => {
+    sessionStorage.removeItem("news_agent_token");
+    setAuthed(false);
+    setLoginPassword("");
+  };
+
   const [groups, setGroups] = useState(GROUP_CONFIGS);
   const [results, setResults] = useState([]);
   const [agentStatus, setAgentStatus] = useState("idle");
@@ -131,6 +167,7 @@ Retorne no máximo 3 notícias mais relevantes e recentes. Resumo deve ter 1-2 f
             model,
             max_tokens: 1024,
             tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 1 }],
+            token: getToken(),
             messages: [{ role: "user", content: prompt }],
           });
 
@@ -276,6 +313,34 @@ Retorne no máximo 3 notícias mais relevantes e recentes. Resumo deve ter 1-2 f
 
   const isRunning = agentStatus === "searching" || agentStatus === "composing";
 
+  if (!authed) {
+    return (
+      <div className="app">
+        <div className="login-wrapper">
+          <div className="login-card">
+            <span className="login-icon">📡</span>
+            <h1 className="login-title">News Agent</h1>
+            <p className="login-sub">Digite a senha para acessar</p>
+            <form onSubmit={handleLogin} className="login-form">
+              <input
+                type="password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="Senha"
+                className="login-input"
+                autoFocus
+              />
+              <button type="submit" className="login-btn" disabled={loginLoading || !loginPassword}>
+                {loginLoading ? "Entrando..." : "Entrar"}
+              </button>
+              {loginError && <p className="login-error">{loginError}</p>}
+            </form>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app">
       {/* Header */}
@@ -285,6 +350,7 @@ Retorne no máximo 3 notícias mais relevantes e recentes. Resumo deve ter 1-2 f
             <span className="header-icon">📡</span>
             <h1 className="header-title">News Agent</h1>
             <StatusBadge status={agentStatus} />
+            <button onClick={handleLogout} className="logout-btn" title="Sair">Sair</button>
           </div>
           <p className="header-sub">Varredura inteligente de notícias → WhatsApp</p>
         </div>

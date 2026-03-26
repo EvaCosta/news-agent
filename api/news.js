@@ -13,7 +13,12 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: { message: "API key not configured on server" } });
   }
 
-  const { model, messages, tools, max_tokens } = req.body || {};
+  const { model, messages, tools, max_tokens, token } = req.body || {};
+
+  const appPassword = process.env.APP_PASSWORD;
+  if (appPassword && token !== appPassword) {
+    return res.status(401).json({ error: { message: "Não autorizado" } });
+  }
 
   if (!model || !messages) {
     return res.status(400).json({ error: { message: "Missing required fields: model, messages" } });
