@@ -50,16 +50,21 @@ const StatusBadge = ({ status }) => {
   );
 };
 
-async function callClaude({ model, messages, tools, max_tokens, token }) {
+async function searchNews({ keywords, tier, maxResults, token }) {
   const res = await fetch("/api/news", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, messages, tools, max_tokens, token }),
+    body: JSON.stringify({ keywords, tier, maxResults, token }),
   });
   const data = await res.json();
   if (data.error) throw new Error(data.error.message);
   return data;
 }
+
+const TIERS = [
+  { value: "best", label: "Melhor", sub: "Padrão" },
+  { value: "fast", label: "Rápido", sub: "Leve" },
+];
 
 export default function NewsAgentDashboard() {
   const [authed, setAuthed] = useState(() => !!sessionStorage.getItem("news_agent_token"));
@@ -104,7 +109,7 @@ export default function NewsAgentDashboard() {
   const [logs, setLogs] = useState([]);
   const [activeTab, setActiveTab] = useState("config");
   const [tone, setTone] = useState("profissional");
-  const [model, setModel] = useState("claude-haiku-4-5-20251001");
+  const [tier, setTier] = useState("best");
   const [copiedId, setCopiedId] = useState(null);
   const abortRef = useRef(false);
 
@@ -150,8 +155,8 @@ export default function NewsAgentDashboard() {
         if (abortRef.current) break;
 
         if (!isFirstSearch) {
-          addLog(`⏳ Aguardando 60s (rate limit)...`);
-          await delay(60000);
+          addLog(`⏳ Aguardando 7s (rate limit)...`);
+          await delay(7000);
         }
         isFirstSearch = false;
 
@@ -159,103 +164,21 @@ export default function NewsAgentDashboard() {
         setAgentStatus("searching");
 
         try {
-          const prompt = `Busque as últimas notícias sobre "${topic.keywords}". Retorne APENAS um JSON (sem markdown, sem backticks) com esta estrutura:
-{"noticias": [{"titulo": "...", "resumo": "...", "fonte": "...", "url": "https://..."}]}
-Retorne no máximo 3 notícias mais relevantes e recentes. Resumo deve ter 1-2 frases. IMPORTANTE: inclua a URL real de cada notícia no campo "url". Responda SOMENTE o JSON.`;
-
-          let searchData = await callClaude({
-            model,
-            max_tokens: 1024,
-            tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 1 }],
+          const { news, citations } = await searchNews({
+            keywords: topic.keywords,
+            tier,
+            maxResults: 3,
             token: getToken(),
-            messages: [{ role: "user", content: prompt }],
           });
 
-          const allCitations = [];
-          const collectCitations = (content) => {
-            if (!content) return;
-            for (const block of content) {
-              if (block.type === "web_search_tool_result" && block.content) {
-                for (const r of block.content) {
-                  if (r.type === "web_search_result") {
-                    allCitations.push({ title: r.title, url: r.url });
-                  }
-                }
-              }
-            }
-          };
+          addLog(`🔗 ${citations.length} citação(ões) encontrada(s)`);
 
-          collectCitations(searchData.content);
+          const finalNews = news.length > 0
+            ? news
+            : [{ titulo: `Últimas sobre ${topic.label}`, resumo: "", fonte: "Web", url: "" }];
 
-          let messages = [{ role: "user", content: prompt }];
-          let maxLoops = 5;
-
-          while (searchData.stop_reason === "tool_use" && maxLoops > 0) {
-            maxLoops--;
-            addLog(`🔄 Processando resultados de busca...`);
-
-            messages.push({ role: "assistant", content: searchData.content });
-
-            const toolResults = searchData.content
-              .filter((b) => b.type === "tool_use")
-              .map((b) => ({ type: "tool_result", tool_use_id: b.id, content: "OK" }));
-
-            messages.push({ role: "user", content: toolResults });
-
-            searchData = await callClaude({
-              model,
-              max_tokens: 1024,
-              tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 1 }],
-              messages,
-            });
-
-            collectCitations(searchData.content);
-          }
-
-          addLog(`🔗 ${allCitations.length} citação(ões) encontrada(s)`);
-
-          const textBlocks = searchData.content?.filter((b) => b.type === "text").map((b) => b.text).join("\n") || "";
-
-          let news = [];
-          try {
-            const clean = textBlocks.replace(/```json|```/g, "").trim();
-            const match = clean.match(/\{[\s\S]*"noticias"[\s\S]*\}/);
-            if (match) {
-              news = JSON.parse(match[0]).noticias || [];
-            }
-          } catch {
-            addLog(`⚠️ Parse parcial para ${topic.label}`);
-          }
-
-          // Enrich with citation URLs
-          news = news.map((n) => {
-            if (!n.url || n.url === "https://...") {
-              const c = allCitations.find((c) =>
-                c.title && n.titulo && (
-                  c.title.toLowerCase().includes(n.titulo.toLowerCase().slice(0, 20)) ||
-                  n.titulo.toLowerCase().includes(c.title.toLowerCase().slice(0, 20))
-                )
-              );
-              if (c) { n.url = c.url; if (!n.fonte) n.fonte = c.title; }
-            }
-            return n;
-          });
-
-          news.forEach((n, i) => {
-            if (!n.url && allCitations[i]) {
-              n.url = allCitations[i].url;
-              if (!n.fonte) n.fonte = allCitations[i].title;
-            }
-          });
-
-          if (news.length === 0 && allCitations.length > 0) {
-            news = allCitations.slice(0, 3).map((c) => ({ titulo: c.title, resumo: "", fonte: c.title, url: c.url }));
-          } else if (news.length === 0) {
-            news = [{ titulo: `Últimas sobre ${topic.label}`, resumo: textBlocks.slice(0, 200), fonte: "Web", url: "" }];
-          }
-
-          addLog(`✅ ${news.length} notícia(s) para ${topic.label}`);
-          groupNews.push({ topic, news });
+          addLog(`✅ ${finalNews.length} notícia(s) para ${topic.label}`);
+          groupNews.push({ topic, news: finalNews });
         } catch (err) {
           addLog(`❌ Erro em ${topic.label}: ${err.message}`);
           groupNews.push({ topic, news: [] });
@@ -378,17 +301,14 @@ Retorne no máximo 3 notícias mais relevantes e recentes. Resumo deve ter 1-2 f
         {/* CONFIG */}
         {activeTab === "config" && (
           <div className="stack">
-            {/* Model */}
+            {/* Modo */}
             <div className="card">
-              <h3 className="card-title">🧠 MODELO</h3>
+              <h3 className="card-title">🧠 MODO</h3>
               <div className="btn-row">
-                {[
-                  { v: "claude-haiku-4-5-20251001", l: "Haiku 4.5", sub: "Rápido" },
-                  { v: "claude-sonnet-4-20250514", l: "Sonnet 4", sub: "Melhor" },
-                ].map((m) => (
-                  <button key={m.v} onClick={() => setModel(m.v)} className={`select-btn ${model === m.v ? "select-active" : ""}`}>
-                    <strong>{m.l}</strong>
-                    <span className="select-sub">{m.sub}</span>
+                {TIERS.map((t) => (
+                  <button key={t.value} onClick={() => setTier(t.value)} className={`select-btn ${tier === t.value ? "select-active" : ""}`}>
+                    <strong>{t.label}</strong>
+                    <span className="select-sub">{t.sub}</span>
                   </button>
                 ))}
               </div>
