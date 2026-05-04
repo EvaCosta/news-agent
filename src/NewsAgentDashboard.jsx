@@ -1,6 +1,53 @@
 import { useState, useCallback, useRef } from "react";
 import "./Dashboard.css";
 
+const RichNewsCard = ({ news: n, index, topicEmoji }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  const imageQuery = n.imagem_query || n.titulo || "news";
+  const imageUrl = `https://source.unsplash.com/featured/600x200?${encodeURIComponent(imageQuery)}`;
+
+  return (
+    <div className="news-rich-card">
+      <div className={`news-rich-img-wrap${imgFailed ? " failed" : ""}`}>
+        {!imgFailed && (
+          <img
+            className="news-rich-img-el"
+            src={imageUrl}
+            alt=""
+            onError={() => setImgFailed(true)}
+          />
+        )}
+        <div className="news-rich-img-overlay" />
+        <span className="news-rich-img-num">#{index + 1}</span>
+        {topicEmoji && <span className="news-rich-img-emoji">{topicEmoji}</span>}
+      </div>
+      <div className="news-rich-body">
+        {n.fonte && <div className="news-rich-fonte">📰 {n.fonte}</div>}
+        <div className="news-rich-title">{n.titulo}</div>
+        {n.manchete && <div className="news-rich-manchete">{n.manchete}</div>}
+        {n.resumo && <div className="news-rich-resumo">{n.resumo}</div>}
+        {n.destaque && (
+          <div className="news-rich-destaque">
+            <span>⚡</span><span>{n.destaque}</span>
+          </div>
+        )}
+        <div className="news-rich-footer">
+          {n.hashtags?.length > 0 && (
+            <div className="news-rich-tags">
+              {n.hashtags.map((h, i) => <span key={i} className="news-rich-tag">{h}</span>)}
+            </div>
+          )}
+          {n.url && (
+            <a href={n.url} target="_blank" rel="noopener noreferrer" className="news-rich-link">
+              🔗 Ver fonte
+            </a>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const GROUP_CONFIGS = [
   {
     id: 1,
@@ -196,14 +243,20 @@ export default function NewsAgentDashboard() {
 
       const sections = groupNews.filter((gn) => gn.news.length > 0).map((gn) => {
         const lines = gn.news.slice(0, 3).map((n) => {
-          const parts = [`${emojis[count] || "▪️"} *${n.titulo}*`];
+          const numEmoji = emojis[count] || "▪️";
           count++;
-          if (n.resumo) parts.push(`➤ ${n.resumo}`);
-          if (n.fonte) parts.push(`📰 _${n.fonte}_`);
-          if (n.url) parts.push(`🔗 ${n.url}`);
-          allNews.push(n);
+          const parts = [`${numEmoji} *${n.titulo}*`];
+          if (n.manchete) parts.push(`💡 _${n.manchete}_`);
+          if (n.resumo) parts.push(`\n${n.resumo}`);
+          if (n.destaque) parts.push(`\n⚡ *Destaque:* ${n.destaque}`);
+          const meta = [];
+          if (n.fonte) meta.push(`📰 _${n.fonte}_`);
+          if (n.url) meta.push(`🔗 ${n.url}`);
+          if (meta.length) parts.push(meta.join("  |  "));
+          if (n.hashtags?.length) parts.push(n.hashtags.join(" "));
+          allNews.push({ ...n, _topicEmoji: gn.topic.emoji });
           return parts.join("\n");
-        }).join("\n\n");
+        }).join("\n\n- - - - - - -\n\n");
         return `${gn.topic.emoji} *${gn.topic.label.toUpperCase()}*\n\n${lines}`;
       }).join("\n\n━━━━━━━━━━━━━━━\n\n");
 
@@ -382,14 +435,7 @@ export default function NewsAgentDashboard() {
                   {r.news?.length > 0 && (
                     <div className="news-list">
                       {r.news.map((n, j) => (
-                        <div key={j} className="news-item">
-                          <div className="news-title">{j + 1}. {n.titulo}</div>
-                          {n.resumo && <div className="news-summary">{n.resumo}</div>}
-                          <div className="news-meta">
-                            {n.fonte && <span className="news-fonte">📰 {n.fonte}</span>}
-                            {n.url && <a href={n.url} target="_blank" rel="noopener noreferrer" className="news-link">🔗 Ver fonte</a>}
-                          </div>
-                        </div>
+                        <RichNewsCard key={j} news={n} index={j} topicEmoji={n._topicEmoji} />
                       ))}
                     </div>
                   )}
